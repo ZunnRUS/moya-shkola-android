@@ -18,7 +18,14 @@
 - [x] JSON backup export/import
 - [x] Restore scheduled reminders after device restart
 
-## 0.3.0 — quality and release
+## 0.3.0 — integrated portal and grade journal
+- [x] Open the official Gosuslugi / My School HTTPS pages inside a restricted WebView
+- [x] Keep non-government links outside the embedded view and reject TLS errors
+- [x] Add a local grade journal with average score and manual grade notifications
+- [x] Extend JSON backups to version 3 and confirm before overwriting local data
+- [ ] Add officially approved grades API integration after operator authorization / agreement
+
+## 0.4.0 — quality and release
 - [ ] Add automated unit and UI tests
 - [ ] Add accessibility checks and larger text support
 - [ ] Add Play Store release signing flow without committing signing keys
