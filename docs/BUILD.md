@@ -6,12 +6,14 @@ GitHub Actions запускает workflow **Android build** при каждом
 
 Успешная сборка публикует артефакт `moya-shkola-debug-apk`. Его можно скачать на странице конкретного запуска workflow в разделе Artifacts. Это debug APK для тестирования, не релизная подписанная версия.
 
+Проект компилируется с Android API 37.2 для соответствия требованиям новых AndroidX Compose-зависимостей. При этом `targetSdk = 36` оставлен отдельно: компиляция с новым API не означает автоматическое включение новых runtime-поведенческих изменений.
+
 ## Локальная сборка
 
 Требования:
 - JDK 17
-- Android SDK Platform 36
-- Android Build Tools 36.0.0
+- Android SDK Platform 37 (minor API 37.2)
+- Android Build Tools 37.0.0
 
 В корне проекта выполните:
 
