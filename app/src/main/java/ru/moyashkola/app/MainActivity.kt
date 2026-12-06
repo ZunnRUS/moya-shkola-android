@@ -1246,7 +1246,7 @@ private fun MoreScreen(
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Backup, tint = MaterialTheme.colorScheme.primary, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Резервная копия", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
-                    Text("Сохраняй и восстанавливай расписание, задания, календарь, предметы и заметки в JSON-файл.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Сохраняй и восстанавливай расписание, задания, календарь, оценки, предметы и заметки в JSON-файл.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(onClick = onExport, modifier = Modifier.fillMaxWidth()) { Text("Сохранить резервную копию") }
                     OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Восстановить из файла") }
                 }
