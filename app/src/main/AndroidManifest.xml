@@ -1,14 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- No INTERNET permission: this MVP has no backend or network calls. -->
+    <!-- No INTERNET permission: the MVP has no backend or network calls. -->
     <application
         android:allowBackup="false"
         android:label="Моя школа"
         android:supportsRtl="true"
         android:theme="@style/Theme.MoyaShkola">
-        <activity
-            android:name=".MainActivity"
-            android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
