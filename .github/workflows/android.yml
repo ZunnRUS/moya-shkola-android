@@ -37,6 +37,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The legacy 'tools' SDK package was removed; platform-tools is enough here.
+          packages: platform-tools
 
       - name: Install Android SDK packages
         run: |
