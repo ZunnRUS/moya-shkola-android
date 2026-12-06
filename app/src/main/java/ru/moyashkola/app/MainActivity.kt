@@ -12,9 +12,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +61,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +85,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,6 +101,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
@@ -103,7 +114,7 @@ import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 private const val PREFS = "moya_shkola"
-private const val SCHOOL_URL = "https://myschool.edu.ru/"
+private const val SCHOOL_URL = "https://www.gosuslugi.ru/school"
 private const val GOSUSLUGI_URL = "https://www.gosuslugi.ru/"
 private val DAYS = listOf("Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье")
 private val RU = Locale("ru", "RU")
@@ -112,9 +123,14 @@ private data class Lesson(val id: Long, val day: String, val time: String, val s
 private data class Homework(val id: Long, val subject: String, val title: String, val due: String, val done: Boolean)
 private data class StudyEvent(val id: Long, val date: String, val time: String, val title: String, val subject: String, val type: String, val reminder: Boolean)
 private data class SubjectInfo(val id: Long, val name: String, val teacher: String)
+private data class Grade(
+    val id: Long, val subject: String, val value: String, val date: String,
+    val teacher: String, val comment: String
+)
 private data class BackupData(
     val lessons: List<Lesson>, val homework: List<Homework>, val events: List<StudyEvent>,
-    val subjects: List<SubjectInfo>, val notes: String, val dark: Boolean, val reminders: Boolean
+    val subjects: List<SubjectInfo>, val grades: List<Grade>, val notes: String,
+    val dark: Boolean, val reminders: Boolean, val gradeNotifications: Boolean
 )
 
 private object LocalStore {
@@ -176,6 +192,23 @@ private object LocalStore {
         prefs(context).edit().putString("subjects", a.toString()).apply()
     }
 
+    fun readGrades(context: Context): List<Grade> = runCatching {
+        val a = JSONArray(prefs(context).getString("grades", "[]"))
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            Grade(o.optLong("id"), o.optString("subject"), o.optString("value"), o.optString("date"), o.optString("teacher"), o.optString("comment"))
+        }
+    }.getOrDefault(emptyList())
+
+    fun writeGrades(context: Context, list: List<Grade>) {
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("id", it.id).put("subject", it.subject).put("value", it.value).put("date", it.date).put("teacher", it.teacher).put("comment", it.comment)) }
+        prefs(context).edit().putString("grades", a.toString()).apply()
+    }
+
+    fun readGradeNotifications(context: Context) = prefs(context).getBoolean("gradeNotifications", false)
+    fun writeGradeNotifications(context: Context, value: Boolean) = prefs(context).edit().putBoolean("gradeNotifications", value).apply()
+
     fun readNotes(context: Context) = prefs(context).getString("notes", "") ?: ""
     fun writeNotes(context: Context, value: String) = prefs(context).edit().putString("notes", value).apply()
     fun readDark(context: Context) = prefs(context).getBoolean("dark", false)
@@ -184,17 +217,18 @@ private object LocalStore {
     fun writeReminders(context: Context, value: Boolean) = prefs(context).edit().putBoolean("reminders", value).apply()
 
     fun export(data: BackupData): String {
-        val root = JSONObject().put("schemaVersion", 2).put("notes", data.notes).put("dark", data.dark).put("reminders", data.reminders)
+        val root = JSONObject().put("schemaVersion", 3).put("notes", data.notes).put("dark", data.dark).put("reminders", data.reminders).put("gradeNotifications", data.gradeNotifications)
         root.put("lessons", JSONArray().also { a -> data.lessons.forEach { a.put(JSONObject().put("id", it.id).put("day", it.day).put("time", it.time).put("subject", it.subject).put("room", it.room).put("reminder", it.reminder)) } })
         root.put("homework", JSONArray().also { a -> data.homework.forEach { a.put(JSONObject().put("id", it.id).put("subject", it.subject).put("title", it.title).put("due", it.due).put("done", it.done)) } })
         root.put("events", JSONArray().also { a -> data.events.forEach { a.put(JSONObject().put("id", it.id).put("date", it.date).put("time", it.time).put("title", it.title).put("subject", it.subject).put("type", it.type).put("reminder", it.reminder)) } })
         root.put("subjects", JSONArray().also { a -> data.subjects.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("teacher", it.teacher)) } })
+        root.put("grades", JSONArray().also { a -> data.grades.forEach { a.put(JSONObject().put("id", it.id).put("subject", it.subject).put("value", it.value).put("date", it.date).put("teacher", it.teacher).put("comment", it.comment)) } })
         return root.toString(2)
     }
 
     fun parseBackup(raw: String): BackupData? = runCatching {
         val root = JSONObject(raw)
-        require(root.optInt("schemaVersion") in 1..2)
+        require(root.optInt("schemaVersion") in 1..3)
         fun array(name: String) = root.optJSONArray(name) ?: JSONArray()
         val la = array("lessons")
         val lessons = (0 until la.length()).mapNotNull { i ->
@@ -216,12 +250,19 @@ private object LocalStore {
             val o = sa.optJSONObject(i) ?: return@mapNotNull null
             SubjectInfo(o.optLong("id"), o.optString("name"), o.optString("teacher"))
         }
-        BackupData(lessons, homework, events, subjects, root.optString("notes"), root.optBoolean("dark"), root.optBoolean("reminders"))
+        val ga = array("grades")
+        val grades = (0 until ga.length()).mapNotNull { i ->
+            val o = ga.optJSONObject(i) ?: return@mapNotNull null
+            Grade(o.optLong("id"), o.optString("subject"), o.optString("value"), o.optString("date"), o.optString("teacher"), o.optString("comment"))
+        }
+        BackupData(lessons, homework, events, subjects, grades, root.optString("notes"), root.optBoolean("dark"), root.optBoolean("reminders"), root.optBoolean("gradeNotifications"))
     }.getOrNull()
 
     fun restore(context: Context, d: BackupData) {
         writeLessons(context, d.lessons); writeHomework(context, d.homework); writeEvents(context, d.events)
-        writeSubjects(context, d.subjects); writeNotes(context, d.notes); writeDark(context, d.dark); writeReminders(context, d.reminders)
+        writeSubjects(context, d.subjects); writeGrades(context, d.grades)
+        writeNotes(context, d.notes); writeDark(context, d.dark); writeReminders(context, d.reminders)
+        writeGradeNotifications(context, d.gradeNotifications)
     }
 }
 
@@ -303,6 +344,33 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 }
 
+private object GradeNotifier {
+    fun notify(context: Context, grade: Grade) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = "moya_shkola_grades"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(NotificationChannel(channel, "Новые оценки", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(context, channel) else Notification.Builder(context)
+        val openApp = PendingIntent.getActivity(
+            context, 7001, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = builder
+            .setSmallIcon(android.R.drawable.star_big_on)
+            .setContentTitle("Оценка добавлена")
+            .setContentText(grade.subject + ": " + grade.value)
+            .setStyle(Notification.BigTextStyle().bigText(grade.subject + " · " + grade.value + " · " + grade.date))
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .build()
+        manager.notify((grade.id xor (grade.id ushr 32)).toInt(), notification)
+    }
+}
+
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
@@ -314,12 +382,17 @@ class BootReceiver : BroadcastReceiver() {
 private fun MoyaShkolaApp() {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var serviceUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var serviceTitle by rememberSaveable { mutableStateOf("Государственный сервис") }
+    var pendingBackup by remember { mutableStateOf<BackupData?>(null) }
     var dark by remember { mutableStateOf(LocalStore.readDark(context)) }
     var reminders by remember { mutableStateOf(LocalStore.readReminders(context)) }
+    var gradeNotifications by remember { mutableStateOf(LocalStore.readGradeNotifications(context)) }
     val lessons = remember { mutableStateListOf<Lesson>().apply { addAll(LocalStore.readLessons(context)) } }
     val homework = remember { mutableStateListOf<Homework>().apply { addAll(LocalStore.readHomework(context)) } }
     val events = remember { mutableStateListOf<StudyEvent>().apply { addAll(LocalStore.readEvents(context)) } }
     val subjects = remember { mutableStateListOf<SubjectInfo>().apply { addAll(LocalStore.readSubjects(context)) } }
+    val grades = remember { mutableStateListOf<Grade>().apply { addAll(LocalStore.readGrades(context)) } }
     var notes by remember { mutableStateOf(LocalStore.readNotes(context)) }
 
     fun refreshAlarms() = ReminderScheduler.syncAll(context, lessons.toList(), events.toList(), reminders)
@@ -332,9 +405,14 @@ private fun MoyaShkolaApp() {
             refreshAlarms()
         } else Toast.makeText(context, "Разрешение на уведомления не выдано", Toast.LENGTH_LONG).show()
     }
+    val gradePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        gradeNotifications = granted
+        LocalStore.writeGradeNotifications(context, granted)
+        if (!granted) Toast.makeText(context, "Уведомления об оценках отключены", Toast.LENGTH_LONG).show()
+    }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching {
-            val snapshot = BackupData(lessons.toList(), homework.toList(), events.toList(), subjects.toList(), notes, dark, reminders)
+            val snapshot = BackupData(lessons.toList(), homework.toList(), events.toList(), subjects.toList(), grades.toList(), notes, dark, reminders, gradeNotifications)
             context.contentResolver.openOutputStream(uri)?.use { it.write(LocalStore.export(snapshot).toByteArray(Charsets.UTF_8)) }
                 ?: error("Не удалось открыть файл")
         }.onSuccess { Toast.makeText(context, "Резервная копия сохранена", Toast.LENGTH_SHORT).show() }
@@ -344,17 +422,11 @@ private fun MoyaShkolaApp() {
         if (uri != null) runCatching {
             val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Не удалось прочитать файл")
             val backup = LocalStore.parseBackup(raw) ?: error("Файл резервной копии повреждён")
-            LocalStore.restore(context, backup)
-            lessons.clear(); lessons.addAll(backup.lessons)
-            homework.clear(); homework.addAll(backup.homework)
-            events.clear(); events.addAll(backup.events)
-            subjects.clear(); subjects.addAll(backup.subjects)
-            notes = backup.notes; dark = backup.dark; reminders = backup.reminders
+            pendingBackup = backup
         }.onSuccess {
-            refreshAlarms()
-            Toast.makeText(context, "Резервная копия восстановлена", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Проверь данные и подтверди восстановление", Toast.LENGTH_LONG).show()
         }.onFailure {
-            Toast.makeText(context, "Ошибка восстановления: " + it.message, Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Ошибка чтения копии: " + it.message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -373,6 +445,25 @@ private fun MoyaShkolaApp() {
         }
     }
 
+    fun toggleGradeNotifications() {
+        if (gradeNotifications) {
+            gradeNotifications = false
+            LocalStore.writeGradeNotifications(context, false)
+        } else if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            gradePermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            gradeNotifications = true
+            LocalStore.writeGradeNotifications(context, true)
+        }
+    }
+
+    fun openService(url: String, title: String) {
+        serviceUrl = url
+        serviceTitle = title
+    }
+
     MaterialTheme(
         colorScheme = if (dark) darkColorScheme(
             primary = Color(0xFFA9B9FF), secondary = Color(0xFFBFC7E8),
@@ -385,64 +476,316 @@ private fun MoyaShkolaApp() {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                NavigationBar {
-                    val tabs = listOf(
-                        Triple("Главная", Icons.Filled.Home, 0),
-                        Triple("Уроки", Icons.Filled.MenuBook, 1),
-                        Triple("Задания", Icons.Filled.Assignment, 2),
-                        Triple("Календарь", Icons.Filled.CalendarMonth, 3),
-                        Triple("Ещё", Icons.Filled.MoreHoriz, 4)
-                    )
-                    tabs.forEach { item ->
-                        NavigationBarItem(
-                            selected = tab == item.third,
-                            onClick = { tab = item.third },
-                            icon = { Icon(item.second, contentDescription = item.first) },
-                            label = { Text(item.first) }
+                if (serviceUrl == null) {
+                    NavigationBar {
+                        val tabs = listOf(
+                            Triple("Главная", Icons.Filled.Home, 0),
+                            Triple("Уроки", Icons.Filled.MenuBook, 1),
+                            Triple("Задания", Icons.Filled.Assignment, 2),
+                            Triple("Календарь", Icons.Filled.CalendarMonth, 3),
+                            Triple("Ещё", Icons.Filled.MoreHoriz, 4)
                         )
+                        tabs.forEach { item ->
+                            NavigationBarItem(
+                                selected = tab == item.third || (tab == 5 && item.third == 4),
+                                onClick = { tab = item.third },
+                                icon = { Icon(item.second, contentDescription = item.first) },
+                                label = { Text(item.first) }
+                            )
+                        }
                     }
                 }
             }
         ) { padding ->
             Surface(Modifier.fillMaxSize().padding(padding), color = MaterialTheme.colorScheme.background) {
-                when (tab) {
-                    0 -> HomeScreen(lessons, homework, events, { tab = 1 }, { tab = 2 }, { tab = 3 }) { openOfficial(context, SCHOOL_URL) }
-                    1 -> ScheduleScreen(lessons, subjects, onSave = { item ->
-                        val i = lessons.indexOfFirst { it.id == item.id }
-                        if (i >= 0) lessons[i] = item else lessons.add(item)
-                        LocalStore.writeLessons(context, lessons); refreshAlarms()
-                    }, onDelete = { id ->
-                        lessons.removeAll { it.id == id }; LocalStore.writeLessons(context, lessons); refreshAlarms()
-                    })
-                    2 -> HomeworkScreen(homework, subjects, onSave = { item ->
-                        val i = homework.indexOfFirst { it.id == item.id }
-                        if (i >= 0) homework[i] = item else homework.add(item)
-                        LocalStore.writeHomework(context, homework)
-                    }, onDelete = { id ->
-                        homework.removeAll { it.id == id }; LocalStore.writeHomework(context, homework)
-                    })
-                    3 -> CalendarScreen(events, subjects, onSave = { item ->
-                        val i = events.indexOfFirst { it.id == item.id }
-                        if (i >= 0) events[i] = item else events.add(item)
-                        LocalStore.writeEvents(context, events); refreshAlarms()
-                    }, onDelete = { id ->
-                        events.removeAll { it.id == id }; LocalStore.writeEvents(context, events); refreshAlarms()
-                    })
-                    else -> MoreScreen(
-                        dark, reminders, notes, subjects,
-                        onDark = { dark = it; LocalStore.writeDark(context, it) },
-                        onToggleReminders = ::toggleReminders,
-                        onNotes = { notes = it; LocalStore.writeNotes(context, it) },
-                        onAddSubject = { subjects.add(it); LocalStore.writeSubjects(context, subjects) },
-                        onDeleteSubject = { id -> subjects.removeAll { it.id == id }; LocalStore.writeSubjects(context, subjects) },
-                        onExport = { exportLauncher.launch("moya-shkola-backup.json") },
-                        onImport = { importLauncher.launch(arrayOf("application/json", "text/json", "text/plain")) },
-                        onSchool = { openOfficial(context, SCHOOL_URL) },
-                        onGosuslugi = { openOfficial(context, GOSUSLUGI_URL) }
-                    )
+                if (serviceUrl != null) {
+                    OfficialBrowserScreen(serviceUrl!!, serviceTitle, onClose = { serviceUrl = null })
+                } else {
+                    when (tab) {
+                        0 -> HomeScreen(lessons, homework, events, { tab = 1 }, { tab = 2 }, { tab = 3 }) {
+                            openService(SCHOOL_URL, "ФГИС «Моя школа»")
+                        }
+                        1 -> ScheduleScreen(lessons, subjects, onSave = { item ->
+                            val i = lessons.indexOfFirst { it.id == item.id }
+                            if (i >= 0) lessons[i] = item else lessons.add(item)
+                            LocalStore.writeLessons(context, lessons); refreshAlarms()
+                        }, onDelete = { id ->
+                            lessons.removeAll { it.id == id }; LocalStore.writeLessons(context, lessons); refreshAlarms()
+                        })
+                        2 -> HomeworkScreen(homework, subjects, onSave = { item ->
+                            val i = homework.indexOfFirst { it.id == item.id }
+                            if (i >= 0) homework[i] = item else homework.add(item)
+                            LocalStore.writeHomework(context, homework)
+                        }, onDelete = { id ->
+                            homework.removeAll { it.id == id }; LocalStore.writeHomework(context, homework)
+                        })
+                        3 -> CalendarScreen(events, subjects, onSave = { item ->
+                            val i = events.indexOfFirst { it.id == item.id }
+                            if (i >= 0) events[i] = item else events.add(item)
+                            LocalStore.writeEvents(context, events); refreshAlarms()
+                        }, onDelete = { id ->
+                            events.removeAll { it.id == id }; LocalStore.writeEvents(context, events); refreshAlarms()
+                        })
+                        5 -> GradesScreen(grades, subjects, onSave = { item ->
+                            val i = grades.indexOfFirst { it.id == item.id }
+                            if (i >= 0) grades[i] = item else {
+                                grades.add(item)
+                                if (gradeNotifications) GradeNotifier.notify(context, item)
+                            }
+                            LocalStore.writeGrades(context, grades)
+                        }, onDelete = { id ->
+                            grades.removeAll { it.id == id }; LocalStore.writeGrades(context, grades)
+                        }, onOpenSchool = { openService(SCHOOL_URL, "Электронный дневник") })
+                        else -> MoreScreen(
+                            dark, reminders, gradeNotifications, notes, subjects,
+                            onDark = { dark = it; LocalStore.writeDark(context, it) },
+                            onToggleReminders = ::toggleReminders,
+                            onToggleGradeNotifications = ::toggleGradeNotifications,
+                            onGrades = { tab = 5 },
+                            onNotes = { notes = it; LocalStore.writeNotes(context, it) },
+                            onAddSubject = { subjects.add(it); LocalStore.writeSubjects(context, subjects) },
+                            onDeleteSubject = { id -> subjects.removeAll { it.id == id }; LocalStore.writeSubjects(context, subjects) },
+                            onExport = { exportLauncher.launch("moya-shkola-backup.json") },
+                            onImport = { importLauncher.launch(arrayOf("application/json", "text/json", "text/plain")) },
+                            onSchool = { openService(SCHOOL_URL, "ФГИС «Моя школа»") },
+                            onGosuslugi = { openService(GOSUSLUGI_URL, "Госуслуги") }
+                        )
+                    }
                 }
             }
         }
+        pendingBackup?.let { backup ->
+            AlertDialog(
+                onDismissRequest = { pendingBackup = null },
+                title = { Text("Восстановить резервную копию?") },
+                text = { Text("Текущие расписание, задания, оценки, заметки и настройки будут заменены данными из файла. Перед продолжением убедись, что у тебя есть копия текущих данных.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        LocalStore.restore(context, backup)
+                        lessons.clear(); lessons.addAll(backup.lessons)
+                        homework.clear(); homework.addAll(backup.homework)
+                        events.clear(); events.addAll(backup.events)
+                        subjects.clear(); subjects.addAll(backup.subjects)
+                        grades.clear(); grades.addAll(backup.grades)
+                        notes = backup.notes
+                        dark = backup.dark
+                        reminders = backup.reminders
+                        gradeNotifications = backup.gradeNotifications
+                        pendingBackup = null
+                        refreshAlarms()
+                        Toast.makeText(context, "Резервная копия восстановлена", Toast.LENGTH_SHORT).show()
+                    }) { Text("Восстановить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingBackup = null }) { Text("Отмена") }
+                }
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun GradesScreen(
+    grades: List<Grade>,
+    subjects: List<SubjectInfo>,
+    onSave: (Grade) -> Unit,
+    onDelete: (Long) -> Unit,
+    onOpenSchool: () -> Unit
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Grade?>(null) }
+    val numericGrades = grades.mapNotNull { it.value.toIntOrNull()?.takeIf { value -> value in 1..5 } }
+    val average = if (numericGrades.isEmpty()) "—" else String.format(RU, "%.2f", numericGrades.average())
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Spacer(Modifier.height(8.dp))
+            PageTitle("Оценки", "Твой личный журнал") {
+                IconButton(onClick = { editing = null; showDialog = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = "Добавить оценку")
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Средний балл", color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(average, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("По числовым оценкам от 1 до 5", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    Text("★", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Связь с официальным дневником", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Официальный дневник можно открыть ниже. Автоматический перенос оценок в этот список пока не подключён: для него требуется разрешённый интерфейс и доступ оператора системы. Записи здесь добавляются вручную.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = onOpenSchool, modifier = Modifier.fillMaxWidth()) {
+                        Text("Открыть официальный дневник")
+                    }
+                }
+            }
+        }
+        item { SectionHeader("Все оценки", "Добавить", onAction = { editing = null; showDialog = true }) }
+        if (grades.isEmpty()) {
+            item { EmptyCard("Оценок пока нет", "Добавь оценку вручную или открой официальный дневник.") }
+        }
+        items(grades.sortedWith(compareByDescending<Grade> { it.date }.thenByDescending { it.id }), key = { it.id }) { grade ->
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(52.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                        Text(grade.value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(grade.subject, fontWeight = FontWeight.SemiBold)
+                        Text(grade.date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (grade.teacher.isNotBlank()) Text(grade.teacher, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (grade.comment.isNotBlank()) Text(grade.comment, style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { editing = grade; showDialog = true }) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Изменить оценку")
+                    }
+                    IconButton(onClick = { onDelete(grade.id) }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Удалить оценку")
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+    if (showDialog) GradeDialog(editing, subjects, onDismiss = { showDialog = false }) {
+        onSave(it)
+        showDialog = false
+    }
+}
+
+@Composable
+private fun GradeDialog(
+    initial: Grade?,
+    subjects: List<SubjectInfo>,
+    onDismiss: () -> Unit,
+    onSave: (Grade) -> Unit
+) {
+    var subject by remember(initial) { mutableStateOf(initial?.subject.orEmpty()) }
+    var value by remember(initial) { mutableStateOf(initial?.value.orEmpty()) }
+    var date by remember(initial) { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
+    var teacher by remember(initial) { mutableStateOf(initial?.teacher.orEmpty()) }
+    var comment by remember(initial) { mutableStateOf(initial?.comment.orEmpty()) }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Новая оценка" else "Изменить оценку") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                OutlinedTextField(subject, { subject = it }, label = { Text("Предмет") }, singleLine = true)
+                if (subjects.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        subjects.take(3).forEach { item ->
+                            FilterChip(subject == item.name, { subject = item.name }, label = { Text(item.name) })
+                        }
+                    }
+                }
+                OutlinedTextField(value, { value = it }, label = { Text("Оценка (например, 5 или зачёт)") }, singleLine = true)
+                OutlinedTextField(date, { date = it }, label = { Text("Дата ГГГГ-ММ-ДД") }, singleLine = true)
+                OutlinedTextField(teacher, { teacher = it }, label = { Text("Учитель (необязательно)") }, singleLine = true)
+                OutlinedTextField(comment, { comment = it }, label = { Text("Комментарий (необязательно)") })
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                error = when {
+                    subject.isBlank() -> "Укажи предмет"
+                    value.isBlank() -> "Укажи оценку"
+                    runCatching { LocalDate.parse(date) }.isFailure -> "Дата должна быть в формате 2026-12-06"
+                    else -> ""
+                }
+                if (error.isBlank()) {
+                    onSave(Grade(initial?.id ?: System.currentTimeMillis(), subject.trim(), value.trim(), date, teacher.trim(), comment.trim()))
+                }
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+@Composable
+private fun OfficialBrowserScreen(url: String, title: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val webView = remember(url) {
+        WebView(context).apply {
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                javaScriptCanOpenWindowsAutomatically = false
+                setSupportMultipleWindows(false)
+                safeBrowsingEnabled = true
+            }
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val target = request?.url ?: return true
+                    val host = target.host?.lowercase(Locale.ROOT) ?: return true
+                    val officialHost =
+                        host == "gosuslugi.ru" || host.endsWith(".gosuslugi.ru") ||
+                        host == "myschool.edu.ru" || host.endsWith(".myschool.edu.ru")
+                    if (target.scheme == "https" && officialHost) return false
+                    if (target.scheme == "https") {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, target)) }
+                            .onFailure { Toast.makeText(context, "Не удалось открыть внешнюю ссылку", Toast.LENGTH_SHORT).show() }
+                    }
+                    return true
+                }
+
+                override fun onReceivedSslError(
+                    view: WebView?,
+                    handler: android.webkit.SslErrorHandler?,
+                    error: android.net.http.SslError?
+                ) {
+                    handler?.cancel()
+                }
+            }
+            webChromeClient = WebChromeClient()
+            loadUrl(url)
+        }
+    }
+    DisposableEffect(webView) {
+        onDispose {
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+    BackHandler(enabled = true) {
+        if (webView.canGoBack()) webView.goBack() else onClose()
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { if (webView.canGoBack()) webView.goBack() else onClose() }) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "Назад")
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text("Официальный сайт · защищённое соединение", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            IconButton(onClick = { webView.reload() }) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Обновить страницу")
+            }
+            IconButton(onClick = {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webView.url ?: url))) }
+            }) {
+                Icon(Icons.Filled.OpenInBrowser, contentDescription = "Открыть в браузере")
+            }
+        }
+        AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -836,8 +1179,9 @@ private fun EventDialog(initial: StudyEvent?, selectedDate: String, subjects: Li
 
 @Composable
 private fun MoreScreen(
-    dark: Boolean, reminders: Boolean, notes: String, subjects: List<SubjectInfo>,
-    onDark: (Boolean) -> Unit, onToggleReminders: () -> Unit, onNotes: (String) -> Unit,
+    dark: Boolean, reminders: Boolean, gradeNotifications: Boolean, notes: String, subjects: List<SubjectInfo>,
+    onDark: (Boolean) -> Unit, onToggleReminders: () -> Unit, onToggleGradeNotifications: () -> Unit,
+    onGrades: () -> Unit, onNotes: (String) -> Unit,
     onAddSubject: (SubjectInfo) -> Unit, onDeleteSubject: (Long) -> Unit,
     onExport: () -> Unit, onImport: () -> Unit, onSchool: () -> Unit, onGosuslugi: () -> Unit
 ) {
@@ -855,6 +1199,24 @@ private fun MoreScreen(
                         Column(Modifier.weight(1f)) { Text("Напоминания", fontWeight = FontWeight.SemiBold); Text("За 15 минут до уроков и событий", style = MaterialTheme.typography.bodySmall) }
                         Switch(reminders, { onToggleReminders() })
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Уведомления об оценках", fontWeight = FontWeight.SemiBold)
+                            Text("Когда вручную добавляешь новую оценку", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(gradeNotifications, { onToggleGradeNotifications() })
+                    }
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Мои оценки", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Личный журнал и средний балл", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(onClick = onGrades) { Text("Открыть") }
                 }
             }
         }
@@ -895,13 +1257,13 @@ private fun MoreScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.School, tint = MaterialTheme.colorScheme.primary, contentDescription = null)
                     Text("Государственные сервисы", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("Вход выполняется на официальных сайтах. Приложение не запрашивает пароли и не получает оценки.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Сайты открываются прямо здесь в защищённом окне. Приложение не читает и не сохраняет введённые пароли или коды.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = onSchool, modifier = Modifier.fillMaxWidth()) { Text("ФГИС «Моя школа»") }
                     OutlinedButton(onClick = onGosuslugi, modifier = Modifier.fillMaxWidth()) { Text("Госуслуги") }
                 }
             }
         }
-        item { Text("Версия 0.2.0 · независимый проект", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.height(12.dp)) }
+        item { Text("Версия 0.3.0 · независимый проект", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.height(12.dp)) }
     }
     if (showSubject) SubjectDialog({ showSubject = false }) { onAddSubject(it); showSubject = false }
 }
