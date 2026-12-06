@@ -1322,14 +1322,14 @@ private fun openOfficial(context: Context, url: String) {
 }
 
 @Composable
-private fun NotificationInboxDialog(items: List<JSONObject>, onDismiss: () -> Unit) {
+private fun NotificationInboxDialog(entries: List<JSONObject>, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Уведомления школы") },
         text = {
-            if (items.isEmpty()) Text("Пока нет сохранённых уведомлений. После разрешения доступа новые сообщения от поддерживаемых школьных приложений появятся здесь.")
+            if (entries.isEmpty()) Text("Пока нет сохранённых уведомлений. После разрешения доступа новые сообщения от поддерживаемых школьных приложений появятся здесь.")
             else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(items.asReversed()) { item ->
+                items(entries.asReversed()) { item ->
                     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(10.dp)) {
                         Text(item.optString("title", "Уведомление"), fontWeight = FontWeight.SemiBold)
                         Text(item.optString("text", ""), style = MaterialTheme.typography.bodySmall)
