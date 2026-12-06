@@ -19,6 +19,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.os.Bundle
+import android.provider.Settings
+import android.content.ComponentName
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -206,6 +208,17 @@ private object LocalStore {
         prefs(context).edit().putString("grades", a.toString()).apply()
     }
 
+
+    fun readNotificationInbox(context: Context): List<JSONObject> = runCatching {
+        val a = JSONArray(prefs(context).getString("school_notification_inbox", "[]"))
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+    }.getOrDefault(emptyList())
+
+    fun notificationAccessEnabled(context: Context): Boolean {
+        val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
+        return enabled.split(":").any { ComponentName.unflattenFromString(it)?.packageName == context.packageName }
+    }
+
     fun readGradeNotifications(context: Context) = prefs(context).getBoolean("gradeNotifications", false)
     fun writeGradeNotifications(context: Context, value: Boolean) = prefs(context).edit().putBoolean("gradeNotifications", value).apply()
 
@@ -388,6 +401,8 @@ private fun MoyaShkolaApp() {
     var dark by remember { mutableStateOf(LocalStore.readDark(context)) }
     var reminders by remember { mutableStateOf(LocalStore.readReminders(context)) }
     var gradeNotifications by remember { mutableStateOf(LocalStore.readGradeNotifications(context)) }
+    var notificationAccess by remember { mutableStateOf(LocalStore.notificationAccessEnabled(context)) }
+    var showNotificationInbox by remember { mutableStateOf(false) }
     val lessons = remember { mutableStateListOf<Lesson>().apply { addAll(LocalStore.readLessons(context)) } }
     val homework = remember { mutableStateListOf<Homework>().apply { addAll(LocalStore.readHomework(context)) } }
     val events = remember { mutableStateListOf<StudyEvent>().apply { addAll(LocalStore.readEvents(context)) } }
@@ -538,6 +553,9 @@ private fun MoyaShkolaApp() {
                         }, onOpenSchool = { openService(SCHOOL_URL, "Электронный дневник") })
                         else -> MoreScreen(
                             dark, reminders, gradeNotifications, notes, subjects,
+                            notificationAccess = notificationAccess,
+                            onNotificationAccess = { runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }.onFailure { Toast.makeText(context, "Не удалось открыть настройки доступа", Toast.LENGTH_LONG).show() } },
+                            onShowInbox = { notificationAccess = LocalStore.notificationAccessEnabled(context); showNotificationInbox = true },
                             onDark = { dark = it; LocalStore.writeDark(context, it) },
                             onToggleReminders = ::toggleReminders,
                             onToggleGradeNotifications = ::toggleGradeNotifications,
@@ -554,6 +572,7 @@ private fun MoyaShkolaApp() {
                 }
             }
         }
+        if (showNotificationInbox) NotificationInboxDialog(LocalStore.readNotificationInbox(context), onDismiss = { showNotificationInbox = false })
         pendingBackup?.let { backup ->
             AlertDialog(
                 onDismissRequest = { pendingBackup = null },
@@ -1183,7 +1202,8 @@ private fun MoreScreen(
     onDark: (Boolean) -> Unit, onToggleReminders: () -> Unit, onToggleGradeNotifications: () -> Unit,
     onGrades: () -> Unit, onNotes: (String) -> Unit,
     onAddSubject: (SubjectInfo) -> Unit, onDeleteSubject: (Long) -> Unit,
-    onExport: () -> Unit, onImport: () -> Unit, onSchool: () -> Unit, onGosuslugi: () -> Unit
+    onExport: () -> Unit, onImport: () -> Unit, onSchool: () -> Unit, onGosuslugi: () -> Unit,
+    notificationAccess: Boolean, onNotificationAccess: () -> Unit, onShowInbox: () -> Unit
 ) {
     var showSubject by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1206,6 +1226,16 @@ private fun MoreScreen(
                         }
                         Switch(gradeNotifications, { onToggleGradeNotifications() })
                     }
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("Импорт уведомлений школы", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(if (notificationAccess) "Доступ Android включён. Новые уведомления от распознаваемых школьных приложений будут сохраняться во входящих." else "Разреши доступ к уведомлениям, чтобы приложение могло получать сообщения от школьного сервиса. Содержимое других приложений не сохраняется.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = onNotificationAccess, modifier = Modifier.fillMaxWidth()) { Text(if (notificationAccess) "Настроить доступ к уведомлениям" else "Разрешить доступ к уведомлениям") }
+                    OutlinedButton(onClick = onShowInbox, modifier = Modifier.fillMaxWidth()) { Text("Открыть входящие уведомления") }
                 }
             }
         }
@@ -1289,4 +1319,25 @@ private fun SubjectDialog(onDismiss: () -> Unit, onSave: (SubjectInfo) -> Unit) 
 private fun openOfficial(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
         .onFailure { Toast.makeText(context, "Не удалось открыть сайт", Toast.LENGTH_SHORT).show() }
+}
+
+@Composable
+private fun NotificationInboxDialog(items: List<JSONObject>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Уведомления школы") },
+        text = {
+            if (items.isEmpty()) Text("Пока нет сохранённых уведомлений. После разрешения доступа новые сообщения от поддерживаемых школьных приложений появятся здесь.")
+            else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(items.asReversed()) { item ->
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(10.dp)) {
+                        Text(item.optString("title", "Уведомление"), fontWeight = FontWeight.SemiBold)
+                        Text(item.optString("text", ""), style = MaterialTheme.typography.bodySmall)
+                        Text(item.optString("time", ""), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
 }
