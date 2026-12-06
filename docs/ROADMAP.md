@@ -20,6 +20,7 @@
 
 ## 0.3.0 — integrated portal and grade journal
 - [x] Open the official Gosuslugi / My School HTTPS pages inside a restricted WebView
+- [x] Use the official Gosuslugi My School `/myschool` entry URL
 - [x] Keep non-government links outside the embedded view and reject TLS errors
 - [x] Add a local grade journal with average score and manual grade notifications
 - [x] Extend JSON backups to version 3 and confirm before overwriting local data
