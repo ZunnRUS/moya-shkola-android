@@ -430,9 +430,9 @@ private fun MoyaShkolaApp() {
                     })
                     else -> MoreScreen(
                         dark, reminders, notes, subjects,
-                        onDarkChange = { dark = it; LocalStore.writeDark(context, it) },
+                        onDark = { dark = it; LocalStore.writeDark(context, it) },
                         onToggleReminders = ::toggleReminders,
-                        onNotesChange = { notes = it; LocalStore.writeNotes(context, it) },
+                        onNotes = { notes = it; LocalStore.writeNotes(context, it) },
                         onAddSubject = { subjects.add(it); LocalStore.writeSubjects(context, subjects) },
                         onDeleteSubject = { id -> subjects.removeAll { it.id == id }; LocalStore.writeSubjects(context, subjects) },
                         onExport = { exportLauncher.launch("moya-shkola-backup.json") },
