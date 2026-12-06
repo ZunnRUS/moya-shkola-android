@@ -114,7 +114,7 @@ import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 private const val PREFS = "moya_shkola"
-private const val SCHOOL_URL = "https://www.gosuslugi.ru/school"
+private const val SCHOOL_URL = "https://www.gosuslugi.ru/myschool"
 private const val GOSUSLUGI_URL = "https://www.gosuslugi.ru/"
 private val DAYS = listOf("Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье")
 private val RU = Locale("ru", "RU")
