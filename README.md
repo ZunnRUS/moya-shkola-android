@@ -16,7 +16,7 @@
 Подробности: [PRIVACY.md](PRIVACY.md).
 
 ## Сборка
-Настройки сборки и инструкции находятся в [docs/BUILD.md](docs/BUILD.md). GitHub Actions автоматически собирает debug APK на push и pull request. APK доступен в разделе Artifacts соответствующего запуска workflow.
+Настройки сборки и инструкции находятся в [docs/BUILD.md](docs/BUILD.md). Проект содержит Gradle Wrapper 9.6.0. GitHub Actions автоматически собирает debug APK на push и pull request; APK доступен в разделе Artifacts соответствующего запуска workflow.
 
 Текущая версия — 0.1.0. Debug APK — тестовая сборка; для публикации в Google Play потребуется отдельная release-сборка и собственная подпись приложения.
 
